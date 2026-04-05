@@ -5,4 +5,5 @@ data/*.index
 data/*.jsonl
 data/*.pkl
 data/*.json
-/data/faiss_index/
+!data/.gitkeep
+/vacancies_hh.db

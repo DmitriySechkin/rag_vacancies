@@ -22,6 +22,20 @@ def reciprocal_rank_fusion(
         k: int = 60,
         weights: Sequence[float] | None = None,
 ) -> Dict[int, float]:
+    """Объединяет несколько ранжированных списков документов алгоритмом Reciprocal Rank Fusion.
+
+    Каждый документ получает сумму весов / (k + rank) из каждого списка, где он присутствует.
+    Результат — словарь {chunk_id: fused_score}, отсортированный по убыванию scores.
+
+    Args:
+        ranked_lists: последовательность списков ``[(chunk_id, score), ...]``,
+            каждый уже отсортирован по релевантности.
+        k: параметр сглаживания (по умолчанию 60).
+        weights: веса для каждого списка (по умолчанию все равны 1.0).
+
+    Returns:
+        Словарь ``{chunk_id: fused_score}`` с объединёнными оценками.
+    """
     if weights is None:
         weights = [1.0] * len(ranked_lists)
     fused: Dict[int, float] = {}
@@ -32,6 +46,15 @@ def reciprocal_rank_fusion(
 
 
 def _doc_from_bm25_hit(hit: dict[str, Any]) -> Document:
+    """Создаёт ``Document`` из результата BM25 поиска.
+
+    Args:
+        hit: словарь с полями ``id``, ``chunk_id``, ``text``, ``title``,
+            ``professional_role_name``, ``professional_role_id``.
+
+    Returns:
+        Объект ``Document`` с текстом и метаданными вакансии.
+    """
     md = {
         "id": hit["id"],
         "chunk_id": hit["chunk_id"],
@@ -43,6 +66,18 @@ def _doc_from_bm25_hit(hit: dict[str, Any]) -> Document:
 
 
 def format_context_for_llm(docs: List[Document], max_chars: int = 12000) -> str:
+    """Форматирует список документов в текстовый контекст для промпта LLM.
+
+    Каждый документ оформляется как блок с номером источника, vacancy_id,
+    названием роли и текстом. Общий размер ограничивается ``max_chars``.
+
+    Args:
+        docs: список документов из поиска.
+        max_chars: максимальная длина итогог контекста в символах.
+
+    Returns:
+        Строка контекста для передачи в LLM.
+    """
     parts: List[str] = []
     total = 0
     for i, doc in enumerate(docs, start=1):
@@ -62,6 +97,15 @@ def format_context_for_llm(docs: List[Document], max_chars: int = 12000) -> str:
 
 
 def build_rag_prompt(user_query: str, context: str) -> str:
+    """Создаёт промпт для LLM из контекста поиска и запроса пользователя.
+
+    Args:
+        user_query: исходный вопрос пользователя.
+        context: отформатированный контекст из ``format_context_for_llm``.
+
+    Returns:
+        Строка промпта для генерации ответа.
+    """
     return f"""Контекст (описания вакансий):
 {context}
 
@@ -71,6 +115,15 @@ def build_rag_prompt(user_query: str, context: str) -> str:
 
 
 def metadata_passes_role_filter(meta: dict[str, Any], role_allowlist: List[str]) -> bool:
+    """Проверяет, проходит ли метаданные документа через фильтр по профессиональным ролям.
+
+    Args:
+        meta: словарь метаданных документа.
+        role_allowlist: список разрешённых названий ролей (пустой — без фильтра).
+
+    Returns:
+        ``True``, если фильтр пройден или не задан.
+    """
     roles_f = frozenset(role_allowlist) if role_allowlist else None
     r = (meta.get("professional_role_name") or "").strip()
     if roles_f is not None and r not in roles_f:
@@ -79,6 +132,14 @@ def metadata_passes_role_filter(meta: dict[str, Any], role_allowlist: List[str])
 
 
 def _faiss_role_metadata_filter(role_allowlist: List[str]):
+    """Создаёт функцию-фильтр метаданных для FAISS поиска по допустимым ролям.
+
+    Args:
+        role_allowlist: список разрешённых названий ролей.
+
+    Returns:
+        Функция ``filter(meta) -> bool`` или ``None`` если фильтр не задан.
+    """
     if not role_allowlist:
         return None
 
@@ -99,6 +160,25 @@ def _retrieve_hybrid_rrf_for_query(
         rrf_k: int | None = None,
         pool: int | None = None,
 ) -> Tuple[Dict[int, Document], Dict[int, float]]:
+    """Выполняет гибридный поиск (FAISS + BM25) для одного запроса и объединяет результаты через RRF.
+
+    Сначала извлекаются документы из FAISS (семантический поиск) и BM25
+    (лексический поиск), затем они объединяются алгоритмом Reciprocal Rank Fusion.
+    Возвращается пул лучших документов с их RRF-оценками.
+
+    Args:
+        query: текст поискового запроса.
+        faiss_store: векторное хранилище FAISS.
+        bm25: поисковик BM25.
+        role_allowlist: фильтр по профессиональным ролям.
+        top_k_dense: число результатов FAISS.
+        top_k_lexical: число результатов BM25.
+        rrf_k: параметр сглаживания RRF.
+        pool: размер итогог пула документов.
+
+    Returns:
+        Кортеж ``(chunk_id -> Document, chunk_id -> rrf_score)``.
+    """
     top_k_dense = top_k_dense or config.TOP_K_DENSE
     top_k_lexical = top_k_lexical or config.TOP_K_LEXICAL
     rrf_k = rrf_k or config.RRF_K
@@ -174,6 +254,25 @@ def retrieve_hybrid_pool(
         rrf_k: int | None = None,
         pool: int | None = None,
 ) -> List[Document]:
+    """Выполняет гибридный поиск для нескольких переформулировок запроса.
+
+    Для каждого запроса вызывается ``_retrieve_hybrid_rrf_for_query``,
+    результаты объединяются по максимальному RRF-скор. Возвращается
+    общий пул лучших документов.
+
+    Args:
+        queries: список переформулировок запроса.
+        faiss_store: векторное хранилище FAISS.
+        bm25: поисковик BM25.
+        role_allowlist: фильтр по профессиональным ролям.
+        top_k_dense: число результатов FAISS на один подзапрос.
+        top_k_lexical: число результатов BM25 на один подзапрос.
+        rrf_k: параметр сглаживания RRF.
+        pool: максимальный размер итогог пула.
+
+    Returns:
+        Список документов, отсортированный по лучшей RRF-оценке.
+    """
     pool = pool or config.RERANK_POOL
     all_docs: Dict[int, Document] = {}
     merged_rrf: Dict[int, float] = {}
@@ -209,6 +308,17 @@ def rerank_pool(
         reranker: Reranker,
         final_k: int,
 ) -> List[Tuple[Document, float]]:
+    """Реранкинг пула документов через BERT кросс-энкодер.
+
+    Args:
+        query: исходный запрос пользователя.
+        pool_docs: пул документов из гибридного поиска.
+        reranker: объект реранкера.
+        final_k: число лучших документов после реранкинга.
+
+    Returns:
+        Список кортежей ``(Document, score)`` отсортированный по убыванию scores.
+    """
     if not pool_docs:
         return []
     k = min(final_k, len(pool_docs))
@@ -223,6 +333,22 @@ def run_rag_search_tool_body(
         *,
         search_focus: str = "",
 ) -> str:
+    """Основная логика инструмента поиска вакансий: анализ ролей, мультизапрос, поиск, реранкинг.
+
+    Извлекает последний запрос пользователя из состояния графа, анализирует
+    необходимые профессиональные роли, выполняет гибридный поиск (с мультизапросом
+    если включён), реранкинг и формирует текстовый контекст для LLM.
+
+    Args:
+        state: состояние LangGraph с сообщениями и настройками.
+        faiss_store: векторное хранилище FAISS.
+        bm25: поисковик BM25.
+        reranker: объект реранкера.
+        search_focus: краткая суть поиска (передаётся из ReAct-агента).
+
+    Returns:
+        Форматированный контекст для LLM или сообщение об ошибке.
+    """
     msgs = state.get("messages") or []
     oq = _last_user_text(msgs).strip()
     if not oq:
@@ -313,6 +439,14 @@ class HRPipelineState(TypedDict, total=False):
 
 
 def _last_user_text(messages: Sequence[BaseMessage]) -> str:
+    """Извлекает текст последнего сообщения пользователя из истории сообщений.
+
+    Args:
+        messages: последовательность сообщений LangChain.
+
+    Returns:
+        Текст последнего ``HumanMessage`` или пустая строка.
+    """
     for m in reversed(list(messages)):
         if isinstance(m, HumanMessage):
             c = m.content
@@ -327,6 +461,22 @@ def build_hr_pipeline_graph(
         *,
         hr_system_prompt: str | None = None,
 ) -> Any:
+    """Строит LangGraph ReAct-агент для HR-ассистента.
+
+    Создаёт инструмент ``search_vacancies_knowledge``, который вызывает
+    ``run_rag_search_tool_body`` для поиска по базе вакансий. Агент сам
+    решает, когда использовать инструмент, а когда ответить самостоятельно
+    (например, на приветствия).
+
+    Args:
+        faiss_store: векторное хранилище FAISS.
+        bm25: поисковик BM25.
+        reranker: объект реранкера.
+        hr_system_prompt: кастомный системный промпт для агента (опционально).
+
+    Returns:
+        Скомпилированный граф LangGraph.
+    """
     from langchain_core.tools import tool
 
     sys_prompt = hr_system_prompt or (
@@ -371,12 +521,34 @@ def build_rag_graph(
         *,
         hr_system_prompt: str | None = None,
 ) -> Any:
+    """Псевдоним для ``build_hr_pipeline_graph``.
+
+    Args:
+        faiss_store: векторное хранилище FAISS.
+        bm25: поисковик BM25.
+        reranker: объект реранкера.
+        hr_system_prompt: кастомный системный промпт (опционально).
+
+    Returns:
+        Скомпилированный граф LangGraph.
+    """
     return build_hr_pipeline_graph(
         faiss_store, bm25, reranker, hr_system_prompt=hr_system_prompt
     )
 
 
 def load_search_stack() -> Tuple[FAISSVectorStore, BM25Searcher, Reranker]:
+    """Загружает все компоненты поискового стека: FAISS, BM25 и реранкер.
+
+    Инициализирует GigaChat Embeddings, загружает FAISS индекс из директории,
+    BM25 индекс из pickle-файла и создаёт реранкер.
+
+    Returns:
+        Кортеж ``(faiss_store, bm25, reranker)``.
+
+    Raises:
+        RuntimeError: если FAISS или BM25 индексы не найдены.
+    """
     embeddings = get_gigachat_embeddings()
     store = FAISSVectorStore(embeddings).load(str(config.FAISS_LANGCHAIN_DIR))
     bm25 = BM25Searcher(str(config.BM25_SEARCHER_PKL))
@@ -386,6 +558,17 @@ def load_search_stack() -> Tuple[FAISSVectorStore, BM25Searcher, Reranker]:
 
 
 def last_assistant_text(messages: Sequence[BaseMessage]) -> str:
+    """Извлекает текст последнего ответа ассистента (без вызовов инструментов) из истории.
+
+    Пропускает сообщения с ``tool_calls`` и возвращает первый непустой
+    текст ``AIMessage``, не связанный с вызовом инструментов.
+
+    Args:
+        messages: последовательность сообщений LangChain.
+
+    Returns:
+        Текст ответа ассистента или пустая строка.
+    """
     for m in reversed(list(messages)):
         if isinstance(m, AIMessage):
             if getattr(m, "tool_calls", None):

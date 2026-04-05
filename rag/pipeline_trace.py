@@ -12,9 +12,21 @@ _TRACE: ContextVar[list[dict[str, Any]] | None] = ContextVar("rag_pipeline_trace
 
 
 def trace_begin() -> None:
+    """Инициализирует буфер трассировки для нового запроса.
+
+    Должен вызываться в начале обработки каждого запроса для создания
+    нового списка событий.
+    """
     _TRACE.set([])
 
 def trace_end() -> list[dict[str, Any]]:
+    """Завершает трассировку и возвращает накопленные события.
+
+    Сбрасывает буфер в ``None`` и возвращает копию списка событий.
+
+    Returns:
+        Список словарей с событиями пайплайна.
+    """
     buf = _TRACE.get()
     _TRACE.set(None)
     return list(buf or [])
@@ -38,6 +50,16 @@ def trace_event(kind: str, **data: Any) -> None:
 
 
 def _for_log_line(row: dict[str, Any]) -> dict[str, Any]:
+    """Подготавливает сокращённую версию события для лог-строки.
+
+    Исключает поле ``ts`` (временная метка уже есть в формате лога).
+
+    Args:
+        row: полное событие с временной меткой.
+
+    Returns:
+        Словарь без поля ``ts``.
+    """
     out: dict[str, Any] = {}
     for k, v in row.items():
         if k == "ts":
@@ -47,6 +69,20 @@ def _for_log_line(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sanitize_value(v: Any, *, max_str: int = 400, max_list: int = 40) -> Any:
+    """Ограничивает размер значения для безопасного логирования.
+
+    Строки обрезаются до ``max_str`` символов, списки — до ``max_list``
+    элементов. Словари обрабатываются рекурсивно. Примитивы возвращаются
+    без изменений.
+
+    Args:
+        v: произвольное значение.
+        max_str: максимальная длина строки.
+        max_list: максимальная длина списка.
+
+    Returns:
+        Безопасное для логирования значение.
+    """
     if v is None or isinstance(v, (bool, int, float)):
         return v
     if isinstance(v, str):

@@ -4,6 +4,17 @@ from rag import config
 
 
 def get_gigachat_embeddings() -> Embeddings:
+    """Создаёт и возвращает объект GigaChat Embeddings для векторизации текста.
+
+    Инициализирует ``GigaChatEmbeddings`` с параметрами из конфигурации
+    (API-ключ, scope, модель, timeout).
+
+    Returns:
+        Объект ``Embeddings`` для получения векторных представлений текста.
+
+    Raises:
+        RuntimeError: если не задан ``GIGACHAT_API_KEY``.
+    """
     if not config.GIGACHAT_API_KEY:
         raise RuntimeError("GIGACHAT_API_KEY is not set")
 

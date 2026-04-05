@@ -35,6 +35,19 @@ def generate_with_gigachat(
     model_name: str | None = None,
     system_prompt: str | None = None,
 ) -> str:
+    """Генерирует ответ через нативный GigaChat API.
+
+    Создаёт временное подключение к GigaChat, отправляет промпт с системным
+    сообщением и возвращает текстовый ответ модели.
+
+    Args:
+        prompt: текст пользовательского запроса.
+        model_name: название модели (по умолчанию из конфига).
+        system_prompt: системное сообщение (по умолчанию — HR-аналитик).
+
+    Returns:
+        Текстовый ответ от GigaChat.
+    """
     model_name = model_name or GIGACHAT_MODEL
     system_prompt = system_prompt or "Ты опытный HR-аналитик. Отвечай на русском языке."
     messages = [
@@ -53,6 +66,20 @@ def generate_with_gigachat(
 
 
 def _parse_json_object(text: str) -> dict[str, Any]:
+    """Извлекает и парсит первый JSON-объект из текста ответа LLM.
+
+    Ищет паттерн ``{...}`` в тексте, извлекает его и десериализует.
+    Позволяет LLM возвращать JSON с пояснениями до и после объекта.
+
+    Args:
+        text: сырой текст ответа от LLM.
+
+    Returns:
+        Распарсенный словарь.
+
+    Raises:
+        json.JSONDecodeError: если JSON не найден или невалиден.
+    """
     text = text.strip()
     m = re.search(r"\{[\s\S]*\}", text)
     if m:

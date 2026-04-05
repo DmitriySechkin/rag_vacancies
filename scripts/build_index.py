@@ -19,6 +19,18 @@ logger = logging.getLogger(__name__)
 
 
 def fetch_vacancies(conn: sqlite3.Connection) -> list[dict]:
+    """Загружает все вакансии с непустыми описаниями из SQLite базы данных.
+
+    Динамически проверяет наличие колонки ``professional_role_name``
+    для обратной совместимости со старыми схемами БД.
+
+    Args:
+        conn: подключение к SQLite базе данных.
+
+    Returns:
+        Список словарей с полями: ``id``, ``name``, ``professional_role_id``,
+        ``professional_role_name`` (или ``NULL``), ``description_all``.
+    """
     cur = conn.cursor()
     cols_pragma = {r[1] for r in cur.execute("PRAGMA table_info(vacancies)").fetchall()}
     prn = "professional_role_name" if "professional_role_name" in cols_pragma else "NULL AS professional_role_name"
@@ -38,6 +50,14 @@ def fetch_vacancies(conn: sqlite3.Connection) -> list[dict]:
 
 
 def main() -> None:
+    """Главная функция построения поисковых индексов.
+
+    Загружает вакансии из БД, выполняет чанкинг, строит FAISS и BM25
+    индексы, сохраняет каталог фильтров и метаданные индекса.
+
+    Raises:
+        SystemExit: если файл базы данных вакансий не найден.
+    """
     setup_logging()
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not config.DB_PATH.is_file():

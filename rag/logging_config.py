@@ -7,6 +7,12 @@ from rag import config
 
 
 def setup_logging() -> None:
+    """Настраивает базовое логирование для всего приложения.
+
+    Уровень логирования берётся из переменной окружения ``LOG_LEVEL``
+    (по умолчанию ``INFO``). Формат включает временную метку, уровень,
+    имя логгера и сообщение.
+    """
     level_name = os.getenv("LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
     logging.basicConfig(
