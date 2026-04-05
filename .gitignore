@@ -1,1 +1,8 @@
 /.env
+/logs/
+.idea
+data/*.index
+data/*.jsonl
+data/*.pkl
+data/*.json
+/data/faiss_index/
